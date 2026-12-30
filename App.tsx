@@ -10,14 +10,6 @@ const muted = "#455d6c";
 const accent = "#075d57";
 const surface = "#f3f6f6";
 const engineName = (mode: Mode) => mode === "local" ? "本地引擎" : "远程引擎";
-const stageLabels = {
-  checking: "正在检查运行时",
-  downloading: "正在下载并校验文件系统",
-  extracting: "正在初始化文件系统",
-  starting: "正在启动本地引擎",
-  ready: "本地引擎已就绪",
-};
-type StartupStage = keyof typeof stageLabels;
 
 function ProgressRing(props: { percent: number }) {
   return (
@@ -65,23 +57,23 @@ function App() {
   const saving = signal(false);
   const formError = signal("");
   const webError = signal(false);
-  const startup = signal<{ stage: StartupStage; percent: number }>({ stage: "checking", percent: 0 });
+  const startupPercent = signal(0);
+  const initializing = () => mode() === "local" && embedded && (phase() === "reading" || phase() === "starting");
   let legacyLocalAddress = "";
   let localRunning = false;
   let web: WebViewRef | undefined;
 
   if (embedded) host.on("dsh.progress", (payload) => {
     if (mode() !== "local" || phase() !== "starting") return;
-    const update = payload as { stage: StartupStage; percent: number };
-    if (!update || !Object.hasOwn(stageLabels, update.stage) || !Number.isInteger(update.percent) ||
-      update.percent < startup().percent || update.percent > 100) return;
-    startup.set(update);
+    const percent = (payload as { percent?: number } | null)?.percent;
+    if (typeof percent !== "number" || !Number.isInteger(percent) || percent < startupPercent() || percent > 100) return;
+    startupPercent.set(percent);
   });
 
   async function activate(url = remoteAddress()) {
     launchUrl.set("");
     webError.set(false);
-    startup.set({ stage: "checking", percent: 0 });
+    startupPercent.set(0);
     phase.set("starting");
     try {
       if (mode() === "local") {
@@ -170,7 +162,7 @@ function App() {
   function statusText() {
     switch (phase()) {
       case "reading": return "正在读取引擎设置…";
-      case "starting": return mode() === "local" ? stageLabels[startup().stage] : "正在连接远程引擎…";
+      case "starting": return mode() === "local" ? "正在初始化中" : "正在连接远程引擎…";
       case "unconfigured": return mode() === "remote" ? "远程引擎未配置" : "本地引擎未配置";
       case "failed": return `${engineName(mode())}启动失败，请重试。`;
       default: return "";
@@ -195,7 +187,7 @@ function App() {
         <View style={{ flex: 1 }} />
         {tab() === "dsh" ? (
           <>
-            <Text style={{ color: muted, fontSize: 12 }}>{engineName(mode())}</Text>
+            {!initializing() ? <Text style={{ color: muted, fontSize: 12 }}>{engineName(mode())}</Text> : null}
             <Button accessibilityLabel="设置" onPress={openSettings} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
               <Text style={{ fontSize: 23, color: dark }}>⚙</Text>
             </Button>
@@ -214,10 +206,14 @@ function App() {
               )}
             </Each>
           </View>
+        ) : initializing() ? (
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}>
+            <ProgressRing percent={startupPercent()} />
+            <Text style={{ color: muted }}>正在初始化中</Text>
+          </View>
         ) : (
           <View style={{ flex: 1, justifyContent: "center", padding: 24, gap: 12 }}>
             <Text style={{ fontSize: 23, fontWeight: "bold", color: dark }}>{engineName(mode())}</Text>
-            {phase() === "starting" && mode() === "local" && embedded ? <ProgressRing percent={startup().percent} /> : null}
             <Text style={{ color: muted }}>{statusText()}</Text>
             {phase() === "failed" ? <View style={{ flexDirection: "row" }}><Action label="重试" onPress={() => void activate()} /></View> : null}
           </View>

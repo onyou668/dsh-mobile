@@ -23,6 +23,22 @@ test("automatically starts the local engine before displaying DSH", async () => 
   expect(app.host.calls()).toEqual([{ name: "dsh.start", data: null }]);
 });
 
+test("startup shows progress without implementation stage labels", async () => {
+  let finish!: (url: string) => void;
+  const pending = new Promise<string>((resolve) => { finish = resolve; });
+  const app = await open("./App.tsx", { host: { ...host, handlers: { "dsh.start": () => pending } } });
+  try {
+    await app.waitFor("正在初始化中");
+    await app.host.send("dsh.progress", { stage: "downloading", percent: 42 });
+    await app.waitFor("42%");
+    expect(app.texts()).not.toContain("本地引擎");
+    expect(app.texts()).not.toContain("正在下载并校验文件系统");
+  } finally {
+    finish("http://127.0.0.1:8080/");
+  }
+  await app.waitFor("label:刷新网页");
+});
+
 test("honors a saved remote default without starting the local engine", async () => {
   const app = await open("./App.tsx", { host, storage: { [key]: JSON.stringify({ mode: "remote", address: "https://dsh.example.com/" }) } });
   await app.waitFor("label:刷新网页");
