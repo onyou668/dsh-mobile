@@ -1,0 +1,18 @@
+{
+  "name": "DSH Mobile",
+  "id": "dev.nativeapps.dshmobile",
+  "version": "0.1.0",
+  "capabilities": {
+    "host": ["dsh.start", "dsh.stop"],
+    "webview": { "hosts": ["*"] }
+  },
+  "android": {
+    "allowBackup": false,
+    "usesCleartextTraffic": true
+  },
+  "ios": {
+    "infoPlist": {
+      "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+    }
+  }
+}

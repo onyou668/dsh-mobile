@@ -1,0 +1,55 @@
+plugins {
+    id "com.android.application" version "9.1.0"
+}
+
+def emulatorBuild = providers.gradleProperty("emulatorRuntime").map { it == "true" }.getOrElse(false)
+def runtimeDir = emulatorBuild ? "../../.nsh/runtime/x86_64" : "../../.nsh/runtime-arm64"
+def runtimeJniDir = emulatorBuild ? "jniLibs" : "jni"
+def stagedRuntimeAssets = layout.buildDirectory.dir("generated/runtime-assets")
+if (emulatorBuild) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/emulator"))
+}
+
+android {
+    namespace "dev.nativeapps.dshmobile"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "dev.nativeapps.dshmobile"
+        minSdk 26
+        // PRoot uses executable guest files in app-private storage.
+        targetSdk 28
+        versionCode 5
+        versionName "0.3.0"
+        testInstrumentationRunner "dev.nativeapps.dshmobile.EngineSmoke"
+        ndk { abiFilters(emulatorBuild ? "x86_64" : "arm64-v8a") }
+    }
+
+    sourceSets.main {
+        assets.srcDirs += [stagedRuntimeAssets.get().asFile, "../../.nsh/android-embed-assets"]
+        jniLibs.srcDirs += "${runtimeDir}/${runtimeJniDir}"
+    }
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        resources.excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE.md", "META-INF/NOTICE.md"]
+    }
+   androidResources { noCompress += "xz" }
+    lint {
+        // This sideload build needs the PRoot-compatible target SDK.
+        disable "ExpiredTargetSdkVersion"
+    }
+}
+
+def stageRuntimeAssets = tasks.register("stageRuntimeAssets", Sync) {
+    from("${runtimeDir}/assets") {
+        if (!emulatorBuild) exclude("runtime/rootfs-arm64-v8a.tar.xz")
+    }
+    into(stagedRuntimeAssets)
+}
+tasks.named("preBuild") { dependsOn(stageRuntimeAssets) }
+
+dependencies {
+    implementation files("../../.nsh/android-embed/nsh.aar")
+    implementation "org.apache.commons:commons-compress:1.27.1"
+    implementation "org.tukaani:xz:1.10"
+}
