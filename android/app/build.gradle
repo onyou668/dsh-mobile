@@ -1,5 +1,6 @@
 plugins {
     id "com.android.application" version "9.1.0"
+    id "org.jetbrains.kotlin.plugin.compose" version "2.2.10"
 }
 
 def emulatorBuild = providers.gradleProperty("emulatorRuntime").map { it == "true" }.getOrElse(false)
@@ -13,20 +14,21 @@ if (emulatorBuild) {
 android {
     namespace "dev.nativeapps.dshmobile"
     compileSdk 36
+    buildFeatures { compose = true }
 
     defaultConfig {
         applicationId "dev.nativeapps.dshmobile"
         minSdk 26
         // PRoot uses executable guest files in app-private storage.
         targetSdk 28
-        versionCode 7
-        versionName "0.3.2"
+        versionCode 18
+        versionName "1.0.0"
         testInstrumentationRunner "dev.nativeapps.dshmobile.EngineSmoke"
         ndk { abiFilters(emulatorBuild ? "x86_64" : "arm64-v8a") }
     }
 
     sourceSets.main {
-        assets.srcDirs += [stagedRuntimeAssets.get().asFile, "../../.nsh/android-embed-assets"]
+        assets.srcDirs += stagedRuntimeAssets.get().asFile
         jniLibs.srcDirs += "${runtimeDir}/${runtimeJniDir}"
     }
     packaging {
@@ -49,7 +51,8 @@ def stageRuntimeAssets = tasks.register("stageRuntimeAssets", Sync) {
 tasks.named("preBuild") { dependsOn(stageRuntimeAssets) }
 
 dependencies {
-    implementation files("../../.nsh/android-embed/nsh.aar")
+    implementation "androidx.activity:activity-compose:1.11.0"
+    implementation "androidx.compose.material3:material3:1.4.0"
     implementation "org.apache.commons:commons-compress:1.27.1"
     implementation "org.tukaani:xz:1.10"
 }

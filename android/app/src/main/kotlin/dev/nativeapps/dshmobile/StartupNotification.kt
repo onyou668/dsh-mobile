@@ -22,20 +22,20 @@ internal class StartupNotification(context: Context) {
     fun update(stage: String, percent: Int) {
         val text = when (stage) {
             "checking" -> "正在检查运行时"
-            "downloading" -> "正在下载并校验文件系统"
-            "extracting" -> "正在初始化文件系统"
-            "starting" -> "正在启动本地引擎"
+            "downloading" -> "正在下载文件系统"
+            "extracting" -> "正在解压文件系统"
+            "starting" -> "本地引擎正在启动"
             "ready" -> "本地引擎已就绪"
             else -> return
         }
-        show(text, percent)
+        val downloadPercent = if (stage == "downloading") percent * 100 / 69 else null
+        show(text, downloadPercent, stage != "ready")
     }
 
     fun fail() = show("本地引擎初始化失败，点此返回 App 重试", null)
 
-    private fun show(text: String, percent: Int?) {
+    private fun show(text: String, percent: Int?, inProgress: Boolean = false) {
         if (!manager.areNotificationsEnabled()) return
-        val inProgress = percent != null && percent < 100
         val notification = Notification.Builder(app, CHANNEL)
             .setSmallIcon(if (inProgress) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_download_done)
             .setContentTitle("DSH Mobile · 本地引擎")

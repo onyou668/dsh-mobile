@@ -1,6 +1,6 @@
 # DSH Mobile
 
-Native Shell 手机应用。Android 内置版默认自动初始化本地引擎，就绪后打开 DSH 网页。会话侧栏由 Harness 网页提供。
+Android 界面采用 Kotlin 和 Jetpack Compose，Harness 网页由系统 WebView 加载。首次默认使用本地引擎，会话侧栏由 Harness 网页提供。
 
 - 远程引擎使用手机可以访问的 HTTPS 地址。
 - 点首页右上角的设置图标，选择默认引擎并填写远程地址。远程地址留空时，远程模式显示「远程引擎未配置」。
@@ -26,15 +26,12 @@ Native Shell 手机应用。Android 内置版默认自动初始化本地引擎�
 
 ## 构建 Android ARM64 按需下载版
 
-使用 JDK 17 或更高版本、Gradle 9.3.1 和 Android SDK 36。先准备以下两项构建输入。
+使用 JDK 17 或更高版本、Gradle 9.3.1 和 Android SDK 36。先准备 ARM64 运行时构建输入。
 
 - 从 [DSH Go 发布清单](https://dl.chimneys.ai/update.json) 获取 ARM64 APK 和对应 SHA-256，把匹配的运行时提取到 `.nsh/runtime-arm64`。当前验证过的发布版本为 DSH Go 2.3.3，内含 DeepSeek Harness 0.3.0-rc.2。
-- 从 [Native Shell 0.11.0 发布页](https://github.com/longbridge/nsh/releases/tag/v0.11.0) 下载 Android embedding SDK，验证发布摘要后将 `nsh.aar` 放到 `.nsh/android-embed/nsh.aar`。使用同版本 `nsh` 构建界面资源。
 
 ```powershell
 python stage_android_runtime.py <DSH_Go_ARM64_APK> .nsh/runtime-arm64 --sha256 <APK_SHA256>
-nsh test .
-nsh build App.tsx --release --out .nsh/android-embed-assets/nsh
 gradle -p android :app:assembleDebug
 ```
 

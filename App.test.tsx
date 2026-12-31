@@ -9,17 +9,17 @@ const key = "dsh.connection.v1";
 
 test("automatically starts the local engine before displaying DSH", async () => {
   const app = await open("./App.tsx", { host });
-  await app.waitFor("label:刷新网页");
+  await app.waitFor("id:dsh-web");
   expect(app.host.calls()).toEqual([{ name: "dsh.start", data: null }]);
   expect(app.texts()).toContain("本地引擎");
   expect(app.texts()).not.toContain("远程引擎地址");
   expect(app.texts()).not.toContain("返回");
   expect(app.texts()).not.toContain("重新加载");
-  await app.press("label:刷新网页");
+  expect(app.shows("label:刷新网页")).toBe(false);
   await app.press("设置");
   await app.waitFor("引擎设置");
   await app.press("返回 DSH");
-  await app.waitFor("label:刷新网页");
+  await app.waitFor("id:dsh-web");
   expect(app.host.calls()).toEqual([{ name: "dsh.start", data: null }]);
 });
 
@@ -29,6 +29,7 @@ test("startup shows progress without implementation stage labels", async () => {
   const app = await open("./App.tsx", { host: { ...host, handlers: { "dsh.start": () => pending } } });
   try {
     await app.waitFor("正在初始化中");
+    expect(app.shows("label:刷新网页")).toBe(false);
     await app.host.send("dsh.progress", { stage: "downloading", percent: 42 });
     await app.waitFor("42%");
     expect(app.texts()).not.toContain("本地引擎");
@@ -36,30 +37,46 @@ test("startup shows progress without implementation stage labels", async () => {
   } finally {
     finish("http://127.0.0.1:8080/");
   }
-  await app.waitFor("label:刷新网页");
+  await app.waitFor("id:dsh-web");
 });
 
 test("honors a saved remote default without starting the local engine", async () => {
   const app = await open("./App.tsx", { host, storage: { [key]: JSON.stringify({ mode: "remote", address: "https://dsh.example.com/" }) } });
-  await app.waitFor("label:刷新网页");
+  await app.waitFor("id:dsh-web");
   expect(app.texts()).toContain("远程引擎");
   expect(app.host.calls()).toEqual([]);
 });
 
-test("shows unconfigured remote status and accepts its URL from settings", async () => {
-  const app = await open("./App.tsx", { host });
-  await app.waitFor("label:刷新网页");
+test("validates the remote address before stopping the local engine and restores saved settings", async () => {
+  const app = await open("./App.tsx", { host, network: {
+    "https://offline.example.com/": { status: 503 },
+    "https://dsh.example.com/": { status: 401 },
+  } });
+  await app.waitFor("id:dsh-web");
   await app.press("设置");
+  await app.waitFor("text:http://127.0.0.1:8080/");
+  expect(app.texts()).not.toContain("远程引擎地址");
   await app.press("label:远程引擎");
   await app.press("保存设置");
-  await app.waitFor("远程引擎未配置");
-  expect(app.host.calls()).toEqual([{ name: "dsh.start", data: null }, { name: "dsh.stop", data: null }]);
+  await app.waitFor("请输入远程引擎地址。");
+  await app.type("label:远程引擎地址", "https://offline.example.com");
+  await app.press("保存设置");
+  await app.waitFor("远程连接验证失败，请检查地址和网络后重试。");
+  expect(app.host.calls()).toEqual([{ name: "dsh.start", data: null }]);
+  await app.press("返回 DSH");
   await app.press("设置");
+  await app.waitFor("本地引擎地址（只读）");
+  await app.press("label:远程引擎");
   await app.type("label:远程引擎地址", "https://dsh.example.com");
   await app.press("保存设置");
-  await app.waitFor("label:刷新网页");
-  expect(app.texts()).toContain("远程引擎");
-  expect(app.texts()).not.toContain("远程引擎地址");
+  await app.waitFor("id:dsh-web");
+  expect(app.host.calls()).toEqual([{ name: "dsh.start", data: null }, { name: "dsh.stop", data: null }]);
+  await app.press("设置");
+  await app.waitFor("远程引擎地址");
+  await app.press("label:本地引擎");
+  await app.press("保存设置");
+  await app.waitFor("id:dsh-web");
+  expect(app.host.calls().map((call) => call.name)).toEqual(["dsh.start", "dsh.stop", "dsh.start"]);
 });
 
 test("allows a failed local initialization to be retried", async () => {
@@ -69,6 +86,6 @@ test("allows a failed local initialization to be retried", async () => {
   } } });
   await app.waitFor("本地引擎启动失败，请重试。");
   await app.press("重试");
-  await app.waitFor("label:刷新网页");
+  await app.waitFor("id:dsh-web");
   expect(attempts).toBe(2);
 });

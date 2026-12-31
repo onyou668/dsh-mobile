@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "capabilities": {
     "host": ["dsh.start", "dsh.stop"],
+    "network": { "http": [{ "host": "*", "schemes": ["https"], "methods": ["GET"] }] },
     "webview": { "hosts": ["*"] }
   },
   "android": {

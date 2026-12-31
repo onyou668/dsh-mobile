@@ -1,7 +1,7 @@
 import { Canvas, host, mount, safeAreaInsets, signal, Storage, Text, View, WebView } from "nsh";
 import type { WebViewRef } from "nsh";
 import { Button, Input } from "nsh/base";
-import { parseConnection } from "./connection";
+import { parseConnection, verifyRemoteConnection } from "./connection";
 import type { Mode } from "./connection";
 
 const storageKey = "dsh.connection.v1";
@@ -51,12 +51,16 @@ function App() {
   const remoteAddress = signal("");
   const draftMode = signal<Mode>(mode());
   const draftAddress = signal("");
+  const localAddress = signal("");
+  const switchStatus = signal("");
+  const pageOpacity = signal(1);
   const tab = signal<"dsh" | "settings">("dsh");
   const phase = signal<"reading" | "starting" | "ready" | "unconfigured" | "failed">("reading");
   const launchUrl = signal("");
   const saving = signal(false);
   const formError = signal("");
   const webError = signal(false);
+  const pageLoaded = signal(false);
   const startupPercent = signal(0);
   const initializing = () => mode() === "local" && embedded && (phase() === "reading" || phase() === "starting");
   let legacyLocalAddress = "";
@@ -64,28 +68,38 @@ function App() {
   let web: WebViewRef | undefined;
 
   if (embedded) host.on("dsh.progress", (payload) => {
-    if (mode() !== "local" || phase() !== "starting") return;
+    if (!(mode() === "local" && phase() === "starting") && switchStatus() !== "正在启动本地引擎…") return;
     const percent = (payload as { percent?: number } | null)?.percent;
     if (typeof percent !== "number" || !Number.isInteger(percent) || percent < startupPercent() || percent > 100) return;
     startupPercent.set(percent);
   });
 
+  async function startLocal() {
+    if (!embedded) return legacyLocalAddress;
+    const url = await host.call<string>("dsh.start", null, { timeout: 0 });
+    localRunning = true;
+    const connection = parseConnection("local", url);
+    localAddress.set(connection.saved.address);
+    return connection.launchUrl;
+  }
+
+  async function stopLocal() {
+    await host.call("dsh.stop", null, { timeout: 10000 });
+    localRunning = false;
+    localAddress.set("");
+  }
+
   async function activate(url = remoteAddress()) {
     launchUrl.set("");
+    pageLoaded.set(false);
     webError.set(false);
     startupPercent.set(0);
     phase.set("starting");
     try {
       if (mode() === "local") {
-        if (embedded) {
-          url = await host.call<string>("dsh.start", null, { timeout: 0 });
-          localRunning = true;
-        } else {
-          url = legacyLocalAddress;
-        }
+        url = await startLocal();
       } else if (localRunning) {
-        await host.call("dsh.stop");
-        localRunning = false;
+        await stopLocal();
       }
       if (!url) {
         phase.set("unconfigured");
@@ -134,27 +148,70 @@ function App() {
     if (saving() || phase() === "starting") return;
     formError.set("");
     const next = draftMode();
-    const input = draftAddress().trim();
+    const previous = mode();
+    const input = next === "remote" ? draftAddress().trim() : "";
     let connection: ReturnType<typeof parseConnection> | undefined;
     try {
-      if (input) connection = parseConnection("remote", input);
+      if (next === "remote") {
+        if (!input) throw new Error("请输入远程引擎地址。");
+        connection = parseConnection("remote", input);
+      }
     } catch (error) {
       formError.set((error as Error).message);
       return;
     }
-    const address = connection?.saved.address ?? "";
-    const reload = mode() !== next || (next === "remote" && connection?.launchUrl !== (remoteAddress() || undefined));
+    const address = connection?.saved.address ?? remoteAddress();
     saving.set(true);
+    let stoppedLocal = false;
+    let startedLocal = false;
     try {
+      let url = launchUrl();
+      if (connection) {
+        switchStatus.set("正在验证远程连接…");
+        try {
+          await verifyRemoteConnection(address);
+        } catch {
+          throw new Error("远程连接验证失败，请检查地址和网络后重试。");
+        }
+        switchStatus.set("正在切换引擎…");
+        if (localRunning) {
+          try { await stopLocal(); } catch { throw new Error("本地引擎尚未停止，请重试。"); }
+          stoppedLocal = true;
+        }
+        url = connection.launchUrl;
+      } else if (previous !== next || !url) {
+        startupPercent.set(0);
+        switchStatus.set("正在启动本地引擎…");
+        try {
+          if (localRunning) await stopLocal();
+          url = await startLocal();
+          if (!url) throw new Error();
+          startedLocal = embedded;
+        } catch {
+          throw new Error("本地引擎启动失败，请重试。");
+        }
+      }
+      switchStatus.set("正在保存设置…");
       await Storage.setItem(storageKey, JSON.stringify({ mode: next, remoteAddress: address,
         ...(next === "local" && !embedded ? { address: legacyLocalAddress } : {}) }));
       mode.set(next);
       remoteAddress.set(address);
+      webError.set(false);
+      if (launchUrl() !== url) pageLoaded.set(false);
+      launchUrl.set(url);
+      phase.set("ready");
+      pageOpacity.set(0);
       tab.set("dsh");
-      if (reload) await activate(connection?.launchUrl ?? "");
-    } catch {
-      formError.set("无法保存引擎设置，请重试。");
+      requestAnimationFrame(() => requestAnimationFrame(() => pageOpacity.set(1)));
+    } catch (error) {
+      if (startedLocal && previous === "remote") {
+        try { await stopLocal(); } catch { /* The next switch can retry shutdown. */ }
+      } else if (stoppedLocal) {
+        await activate();
+      }
+      formError.set(error instanceof Error && switchStatus() !== "正在保存设置…" ? error.message : "无法保存引擎设置，请重试。");
     } finally {
+      switchStatus.set("");
       saving.set(false);
     }
   }
@@ -173,12 +230,12 @@ function App() {
     <View style={{ flex: 1, backgroundColor: surface, paddingTop: safeAreaInsets().top, paddingBottom: safeAreaInsets().bottom }}>
       <View style={{ minHeight: 52, paddingHorizontal: 14, flexDirection: "row", gap: 10, alignItems: "center", backgroundColor: "#ffffff" }}>
         {tab() === "settings" ? (
-          <Button accessibilityLabel="返回 DSH" onPress={() => tab.set("dsh")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+          <Button accessibilityLabel="返回 DSH" disabled={saving()} onPress={() => tab.set("dsh")} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
             <Text style={{ fontSize: 25, color: dark }}>‹</Text>
           </Button>
         ) : null}
         <Text style={{ fontSize: 17, fontWeight: "bold", color: dark }}>{tab() === "settings" ? "引擎设置" : "DSH"}</Text>
-        {tab() === "dsh" && launchUrl() ? (
+        {tab() === "dsh" && launchUrl() && pageLoaded() ? (
           <Button accessibilityLabel="刷新网页" onPress={() => { webError.set(false); web?.reload(); }}
             style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
             <Text style={{ fontSize: 22, color: muted }}>↻</Text>
@@ -194,15 +251,29 @@ function App() {
           </>
         ) : null}
       </View>
-      <View style={{ flex: 1, display: tab() === "dsh" ? "flex" : "none" }}>
+      <View style={{ flex: 1, display: tab() === "dsh" ? "flex" : "none", opacity: pageOpacity(),
+        transitionProperty: "opacity", transitionDuration: pageOpacity() === 0 ? 0 : 220, transitionTimingFunction: "ease-out" }}>
         {launchUrl() ? (
           <View style={{ flex: 1 }}>
-            {webError() ? <Text style={{ color: "#952e29", padding: 10 }}>页面载入失败，请点击标题旁的刷新图标。</Text> : null}
+            {webError() ? (
+              <View style={{ padding: 10, gap: 8 }}>
+                <Text style={{ color: "#952e29" }}>页面载入失败。</Text>
+                <View style={{ flexDirection: "row" }}>
+                  <Action label="重试加载" onPress={() => { webError.set(false); web?.reload(); }} />
+                </View>
+              </View>
+            ) : null}
             <Each of={[launchUrl()]} key={(url) => url}>
               {(url) => (
-                <WebView src={url()} ref={(ref) => { web = ref; }} style={{ flex: 1 }}
+                <WebView testID="dsh-web" src={url()} ref={(ref) => { web = ref; }} style={{ flex: 1 }}
                   onLoadStart={() => { if (url() === launchUrl()) webError.set(false); }}
-                  onError={() => { if (url() === launchUrl()) webError.set(true); }} />
+                  onLoad={() => { if (url() === launchUrl() && !webError()) pageLoaded.set(true); }}
+                  onError={() => {
+                    if (url() === launchUrl()) {
+                      pageLoaded.set(false);
+                      webError.set(true);
+                    }
+                  }} />
               )}
             </Each>
           </View>
@@ -226,12 +297,21 @@ function App() {
             <Action label="本地引擎" primary={draftMode() === "local"} disabled={saving() || (!embedded && !legacyLocalAddress)} onPress={() => draftMode.set("local")} />
             <Action label="远程引擎" primary={draftMode() === "remote"} disabled={saving()} onPress={() => draftMode.set("remote")} />
           </View>
-          <View style={{ gap: 6 }}>
+          {draftMode() === "local" ? (
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: dark }}>本地引擎地址（只读）</Text>
+              <Text style={{ color: muted, padding: 12, borderRadius: 9, backgroundColor: "#ffffff" }}>
+                {localAddress() || legacyLocalAddress || "启动后分配回环地址"}
+              </Text>
+            </View>
+          ) : <View style={{ gap: 6 }}>
             <Text style={{ color: dark }}>远程引擎地址</Text>
-            <Input value={draftAddress()} onChange={(event) => draftAddress.set(event.value)} onSubmit={() => void saveSettings()}
+            <Input value={draftAddress()} onChange={(event) => { if (!saving()) draftAddress.set(event.value); }} onSubmit={() => void saveSettings()}
               accessibilityLabel="远程引擎地址" placeholder="https://dsh.example.com"
               style={{ minHeight: 46, paddingHorizontal: 12, borderRadius: 9, backgroundColor: "#ffffff", color: dark }} />
-          </View>
+          </View>}
+          {switchStatus() ? <Text style={{ color: muted }}>{switchStatus()}</Text> : null}
+          {switchStatus() === "正在启动本地引擎…" ? <ProgressRing percent={startupPercent()} /> : null}
           {formError() ? <Text style={{ color: "#952e29" }}>{formError()}</Text> : null}
           <View style={{ flexDirection: "row" }}>
             <Action label="保存设置" primary disabled={saving() || phase() === "starting"} onPress={() => void saveSettings()} />

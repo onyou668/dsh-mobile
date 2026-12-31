@@ -25,3 +25,21 @@ export function parseConnection(mode: Mode, address: string) {
   endpoint.hash = "";
   return { launchUrl, saved: { mode, address: endpoint.href } satisfies Connection };
 }
+
+export async function verifyRemoteConnection(address: string) {
+  // Probe the saved URL so the WebView alone uses the one-time login link.
+  const origin = new URL(address).origin;
+  const signal = AbortSignal.timeout(8000);
+  let url = address;
+  for (let hop = 0; hop < 4; hop++) {
+    const response = await fetch(url, { signal, redirect: "manual" });
+    const location = response.headers.get("location");
+    await response.body?.cancel();
+    if (response.ok || response.status === 401) return;
+    if (response.status < 300 || response.status >= 400 || !location) break;
+    const next = new URL(location, url);
+    if (next.origin !== origin || next.username || next.password) break;
+    url = next.href;
+  }
+  throw new Error("远程地址未返回可用响应");
+}

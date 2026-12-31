@@ -80,9 +80,9 @@ class LocalEngine(context: Context) {
     }
 
     @Synchronized
-    fun stop() {
+    fun stop(): Boolean {
         loginUrl = null
-        val active = running ?: return
+        val active = running ?: return true
         var interrupted = Thread.interrupted()
         try {
             if (active.process.isAlive) {
@@ -113,6 +113,7 @@ class LocalEngine(context: Context) {
             }
             if (interrupted) Thread.currentThread().interrupt()
         }
+        return running == null
     }
 
     private fun manifest(): JSONObject = context.assets.open(ASSETS + "manifest.json").use { input ->
