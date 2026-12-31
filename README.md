@@ -2,6 +2,8 @@
 
 Android 提供 Kotlin + Jetpack Compose 和 Native Shell 两种界面。两版都通过系统 WebView 加载 Harness，首次默认使用本地引擎。
 
+查看 [最新发行版](https://github.com/onyou668/dsh-mobile/releases/latest)、[更新记录](CHANGELOG.md) 和 [跨平台规划](ROADMAP.md)。
+
 - 远程引擎使用手机可以访问的 HTTPS 地址。
 - 点首页右上角的设置图标，选择默认引擎并填写远程地址。远程地址留空时，远程模式显示「远程引擎未配置」。
 - 首次启动本地引擎时，从 [GitHub Release](https://github.com/onyou668/dsh-mobile/releases/tag/runtime-android-arm64-r17) 下载运行时。下载中断后重新打开 App 或点「重试」即可续传。进度包含下载、校验、解包和引擎启动。本地引擎通过就绪检查后进度到达 100%，随后打开网页。允许通知后，通知栏也显示进度。
