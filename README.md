@@ -1,6 +1,6 @@
 # DSH Mobile
 
-Android 界面采用 Kotlin 和 Jetpack Compose，Harness 网页由系统 WebView 加载。首次默认使用本地引擎，会话侧栏由 Harness 网页提供。
+Android 提供 Kotlin + Jetpack Compose 和 Native Shell 两种界面。两版都通过系统 WebView 加载 Harness，首次默认使用本地引擎。
 
 - 远程引擎使用手机可以访问的 HTTPS 地址。
 - 点首页右上角的设置图标，选择默认引擎并填写远程地址。远程地址留空时，远程模式显示「远程引擎未配置」。
@@ -24,39 +24,31 @@ Android 界面采用 Kotlin 和 Jetpack Compose，Harness 网页由系统 WebVie
 
 安装官方 Harness 0.4.0-rc.1 后，可用 `node verify-model-session.cjs <DSH CLI lib/bin.js 路径>` 验证 Web 会话。脚本使用临时配置和本地测试模型，检查消息提交、两段实时回复、会话完成和回复写入历史。
 
-## 构建 Android ARM64 按需下载版
+## Android 构建
 
-使用 JDK 17 或更高版本、Gradle 9.3.1 和 Android SDK 36。先准备 ARM64 运行时构建输入。
+跨平台 Native Shell 界面和界面测试位于 `nsh/`。`android/app-nsh/` 注册界面调用的宿主操作和网页视图。其他平台可以复用该界面，并实现相同的宿主约定。
 
-- 从 [DSH Go 发布清单](https://dl.chimneys.ai/update.json) 获取 ARM64 APK 和对应 SHA-256，把匹配的运行时提取到 `.nsh/runtime-arm64`。当前验证过的发布版本为 DSH Go 2.3.3，内含 DeepSeek Harness 0.3.0-rc.2。
+Android 的 Compose 入口位于 `android/app-kotlin/`。两版共用 `android/runtime/` 和 Android 工程的版本号，应用 ID 分别为 `dev.nativeapps.dshmobile` 和 `dev.nativeapps.dshmobile.nsh`。
 
-```powershell
-python stage_android_runtime.py <DSH_Go_ARM64_APK> .nsh/runtime-arm64 --sha256 <APK_SHA256>
-gradle -p android :app:assembleDebug
-```
-
-调试 APK 输出到 `android/app/build/outputs/apk/debug/`。ARM64 APK 包含运行时清单、许可证及启动器，rootfs 由 App 下载。更新运行时需要同步固定的 Release 下载地址以及包内清单中的大小和 SHA-256。侧载构建使用目标 SDK 28，以支持 PRoot 启动应用目录内的 Linux 程序。首次安装运行时建议预留 1.2 GB 可用空间。
-
-构建侧载发行版时，把 Gradle 任务换成 `:app:assembleRelease`，再用 `apksigner` 和发行密钥签署产出的 APK。0.2.0 发行版使用本地发行证书，后续覆盖升级须沿用同一证书。如果手机上装有同包名的调试版，请先备份本地数据，再卸载调试版并安装发行版。
-
-在连接的测试设备上运行下面的命令，可验证本机引擎启动和 HTTP 登录。测试结束时会停止引擎。
+使用 JDK 17 或更新版本、Gradle 9.3.1、Android SDK 36 和 Build Tools 37.0.0。Native Shell 版另外需要 NSH 0.11.0 CLI 和同版发布的 Android 嵌入 AAR，将后者放在 `.nsh/android-embed/nsh.aar`。
 
 ```powershell
-gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w dev.nativeapps.dshmobile.test/dev.nativeapps.dshmobile.EngineSmoke
+.\scripts\android\prepare-runtime.ps1 -RuntimeApk <ARM64_APK> -RuntimeApkSha256 <SHA256>
+.\scripts\android\build.ps1 -App all -BuildType Release -Abi arm64-v8a -KeyStore <KEYSTORE>
+.\scripts\android\build.ps1 -App all -BuildType Debug -Abi x86_64
+gradle -p android -PemulatorRuntime=true :app-kotlin:assembleDebugAndroidTest
+.\scripts\android\verify.ps1 -App all -Serial <ADB_SERIAL>
 ```
 
-对于 x86_64 模拟器，先将同版 x86_64 运行时放到 `.nsh/runtime/x86_64`，并在上面的 Gradle 命令中加 `-PemulatorRuntime=true`。安装时使用 `android/app/build/emulator/outputs/apk/` 下的两个 APK。
+发行签名从 `DSH_MOBILE_SIGN_PASS` 读取密码。使用现有 Kotlin 发行证书可覆盖升级。签名 APK 和 SHA-256 文件输出到 `dist/`。从 [DSH Go 发布清单](https://dl.chimneys.ai/update.json) 获取运行时 APK 及其摘要。当前使用 DSH Go 2.3.3 的运行时。ARM64 用户首次启动本地引擎时下载 rootfs。x86_64 模拟器使用预先准备在 `.nsh/runtime/x86_64` 的匹配运行时。
 
-## 构建 WebView 连接版
+## 双版本验收
 
-在项目目录运行以下命令。首次运行 Android 打包命令需要安装 Native Shell 的 Android 组件。
+在同一台设备并装后，对两版分别检查以下流程。
 
-```powershell
-nsh test .
-nsh package --target android --abi arm64-v8a .
-```
+- 本地引擎启动、运行时进度、失败重试、下载包清理。
+- 远程 HTTPS 登录、切回本地、远程加载失败后原页面恢复。
+- 关闭入门提示、选择工作区、打开网页设置并切换页签、网站触发的文件选择。
+- 刷新页面和退到后台后返回。
 
-连接版 Android APK 默认输出到 `.nsh/out/`。iOS 打包使用 macOS 和 Xcode，通过 `nsh package --target ios .` 生成应用包，真机安装需要配置签名。
+在 `nsh/` 目录执行 `nsh test .` 可独立运行界面测试。

@@ -1,0 +1,49 @@
+plugins {
+    id "com.android.application" version "9.1.0"
+}
+
+def emulatorBuild = providers.gradleProperty("emulatorRuntime").map { it == "true" }.getOrElse(false)
+if (emulatorBuild) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/emulator"))
+}
+def nshAssets = layout.buildDirectory.dir("generated/nsh-assets")
+def nshAar = rootProject.file("../.nsh/android-embed/nsh.aar")
+def nshSource = rootProject.file("../nsh")
+def nshCli = providers.gradleProperty("nshExecutable").orElse("nsh")
+
+android {
+    namespace "dev.nativeapps.dshmobile.nsh"
+    compileSdk 36
+    defaultConfig {
+        applicationId "dev.nativeapps.dshmobile.nsh"
+        minSdk 26
+        // PRoot uses executable guest files in app-private storage.
+        targetSdk 28
+        versionCode providers.gradleProperty("mobileVersionCode").get().toInteger()
+        versionName providers.gradleProperty("mobileVersionName").get()
+        ndk { abiFilters(emulatorBuild ? "x86_64" : "arm64-v8a") }
+    }
+    sourceSets.main.assets.srcDir(nshAssets.get().asFile)
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        resources.excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE.md", "META-INF/NOTICE.md"]
+    }
+    androidResources { noCompress += "xz" }
+    lint { disable "ExpiredTargetSdkVersion" }
+}
+
+def bundleNsh = tasks.register("bundleNsh", Exec) {
+    workingDir(nshSource)
+    inputs.files(fileTree(nshSource) {
+        exclude ".nsh/**", "build/**"
+    })
+    inputs.property("nshExecutable", nshCli)
+    outputs.dir(nshAssets)
+    commandLine(nshCli.get(), "build", "App.tsx", "--release", "--out", nshAssets.get().dir("nsh").asFile)
+}
+tasks.named("preBuild") { dependsOn(bundleNsh) }
+
+dependencies {
+    implementation project(":runtime")
+    implementation files(nshAar)
+}

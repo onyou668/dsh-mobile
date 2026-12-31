@@ -1,4 +1,7 @@
 .nsh/
-android/.gradle/
-android/**/build/
-android/local.properties
+.gradle/
+.kotlin/
+/**/build/
+/local.properties
+/android/local.properties
+/dist/

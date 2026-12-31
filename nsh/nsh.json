@@ -1,0 +1,7 @@
+{
+  "name": "DSH Mobile NSH",
+  "id": "dev.nativeapps.dshmobile.nsh",
+  "capabilities": {
+    "host": ["dsh.open", "dsh.switch", "dsh.reload"]
+  }
+}

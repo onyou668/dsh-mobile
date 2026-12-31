@@ -1,0 +1,45 @@
+import groovy.json.JsonSlurper
+
+plugins { id "com.android.library" version "9.1.0" }
+
+def emulatorBuild = providers.gradleProperty("emulatorRuntime").map { it == "true" }.getOrElse(false)
+def runtimeDir = rootProject.file(emulatorBuild ? "../.nsh/runtime/x86_64" : "../.nsh/runtime-arm64")
+def stagedAssets = layout.buildDirectory.dir("generated/runtime-assets")
+if (emulatorBuild) layout.buildDirectory.set(layout.projectDirectory.dir("build/emulator"))
+
+android {
+    namespace "dev.nativeapps.dshmobile.runtime"
+    compileSdk 36
+    defaultConfig { minSdk 26 }
+    sourceSets.main {
+        assets.srcDirs += stagedAssets.get().asFile
+        jniLibs.srcDirs += new File(runtimeDir, emulatorBuild ? "jniLibs" : "jni")
+    }
+}
+
+def stageRuntimeAssets = tasks.register("stageRuntimeAssets", Sync) {
+    def manifest = new File(runtimeDir, "assets/runtime/manifest.json")
+    inputs.file(manifest).optional()
+    from(new File(runtimeDir, "assets")) {
+        if (!emulatorBuild) exclude("runtime/rootfs-arm64-v8a.tar.xz")
+    }
+    into(stagedAssets)
+    doFirst {
+        if (!manifest.isFile()) {
+            throw new GradleException("Android runtime inputs missing. Run scripts/android/prepare-runtime.ps1 first.")
+        }
+        if (!emulatorBuild) {
+            def runtime = new JsonSlurper().parse(manifest)
+            if (runtime.rootfsBytes != 201331528 ||
+                runtime.rootfsSha256 != "6628cc66ae80082f9d21f099b31e9bc4fe97b2756daaa361a1819b5b64b82bb8") {
+                throw new GradleException("ARM64 runtime must match the published runtime-android-arm64-r17 archive.")
+            }
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(stageRuntimeAssets) }
+
+dependencies {
+    implementation "org.apache.commons:commons-compress:1.27.1"
+    implementation "org.tukaani:xz:1.10"
+}
